@@ -1,0 +1,27 @@
+# Lives in the repo root so it can read ./kong and ./docker without copies
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: microservices
+resources:
+  - k8s/namespace.yaml
+  - k8s/kong.yaml
+  - k8s/postgres.yaml
+  - k8s/redis.yaml
+  - k8s/apps.yaml
+  - k8s/webadmin.yaml
+configMapGenerator:   # content hash in the name: edits roll the pods automatically
+  - name: kong-config
+    files: [kong.yml=kong/kong.yml]
+  - name: postgres-init
+    files: [init-databases.sql=docker/postgres/init-databases.sql]
+  - name: public-config
+    literals:
+      - PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api   # must be reachable by browsers
+secretGenerator:
+  - name: app-secrets
+    envs: [k8s/secrets.env]
+images:   # set newName to <registry>/<service> and newTag to your tag
+  - {name: local/auth, newName: local/auth, newTag: latest}
+  - {name: local/catalog, newName: local/catalog, newTag: latest}
+  - {name: local/merchant, newName: local/merchant, newTag: latest}
+  - {name: local/webadmin, newName: local/webadmin, newTag: latest}

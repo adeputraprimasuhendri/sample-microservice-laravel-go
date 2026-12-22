@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong
+spec:
+  replicas: 2
+  minReadySeconds: 10
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # start-first
+  selector:
+    matchLabels: {app: kong}
+  template:
+    metadata:
+      labels: {app: kong}
+    spec:
+      enableServiceLinks: false   # stops injected KONG_PORT / REDIS_PORT variables
+      containers:
+        - name: kong
+          image: kong/kong-gateway:3.9
+          env:
+            - {name: KONG_DATABASE, value: "off"}
+            - {name: KONG_DECLARATIVE_CONFIG, value: "/etc/kong/kong.yml"}
+            - {name: KONG_PROXY_LISTEN, value: "0.0.0.0:8000, 0.0.0.0:8443 ssl"}
+            - {name: KONG_ADMIN_LISTEN, value: "127.0.0.1:8001"}
+            - {name: KONG_ADMIN_GUI_LISTEN, value: "127.0.0.1:8002"}
+            - {name: KONG_ADMIN_GUI_URL, value: "http://localhost:8002"}
+            - {name: KONG_LOG_LEVEL, value: "info"}
+          ports:
+            - {containerPort: 8000}
+            - {containerPort: 8443}
+          volumeMounts:
+            - {name: config, mountPath: /etc/kong/kong.yml, subPath: kong.yml}
+          startupProbe:
+            exec: {command: [kong, health]}
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 24
+          readinessProbe:
+            tcpSocket: {port: 8000}
+          livenessProbe:
+            exec: {command: [kong, health]}
+            periodSeconds: 30
+            timeoutSeconds: 10
+      volumes:
+        - name: config
+          configMap: {name: kong-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong
+spec:
+  type: LoadBalancer
+  selector: {app: kong}
+  ports:
+    - {name: proxy, port: 8000, targetPort: 8000}
+    - {name: proxy-ssl, port: 8443, targetPort: 8443}
