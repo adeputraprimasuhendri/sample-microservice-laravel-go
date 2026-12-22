@@ -1,0 +1,175 @@
+x-app-deploy: &app-deploy
+  replicas: 2
+  restart_policy:
+    condition: any
+    delay: 5s
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: start-first
+    failure_action: rollback
+
+x-stateful-deploy: &stateful-deploy
+  replicas: 1
+  placement:
+    constraints:
+      - node.labels.db == true   # keeps the local volume on one node
+  restart_policy:
+    condition: any
+    delay: 5s
+  update_config:
+    order: stop-first            # never run two copies on the same data
+
+services:
+  # ──────────────────────────────────────────────
+  # Kong API Gateway
+  # ──────────────────────────────────────────────
+  kong:
+    image: kong/kong-gateway:3.9
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000, 0.0.0.0:8443 ssl
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_ADMIN_GUI_URL: ${KONG_ADMIN_GUI_URL:-http://localhost:8002}
+      KONG_LOG_LEVEL: info
+    configs:
+      - source: kong_config
+        target: /etc/kong/kong.yml
+    ports:
+      - "8000:8000"   # Proxy (public traffic)
+      - "8443:8443"   # Proxy SSL
+      # Swarm publishes ports on every node. The Admin API has no auth here,
+      # so only uncomment these behind a firewall.
+      # - "8001:8001" # Admin API
+      # - "8002:8002" # Kong Manager GUI
+    networks:
+      - microservices
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy: *app-deploy
+
+  # ──────────────────────────────────────────────
+  # Infrastructure
+  # ──────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    configs:
+      - source: postgres_init
+        target: /docker-entrypoint-initdb.d/init-databases.sql
+    networks:
+      - microservices
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy: *stateful-deploy
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    networks:
+      - microservices
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy: *stateful-deploy
+
+  # ──────────────────────────────────────────────
+  # Services
+  # ──────────────────────────────────────────────
+  auth:
+    image: ${REGISTRY:-local}/auth:${TAG:-latest}
+    build:
+      context: ./services/auth
+      dockerfile: ../../docker/go-service.Dockerfile
+    environment:
+      APP_NAME: auth
+      APP_URL: http://auth:8000
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      DATABASE_URL: postgres://${AUTH_DB_USERNAME}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_DATABASE}
+      REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_TTL: "60"
+    networks:
+      - microservices
+    deploy: *app-deploy
+
+  catalog:
+    image: ${REGISTRY:-local}/catalog:${TAG:-latest}
+    build:
+      context: ./services/catalog
+      dockerfile: ../../docker/go-service.Dockerfile
+    environment:
+      APP_NAME: catalog
+      APP_URL: http://catalog:8000
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      DATABASE_URL: postgres://${CATALOG_DB_USERNAME}:${CATALOG_DB_PASSWORD}@postgres:5432/${CATALOG_DB_DATABASE}
+      REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
+    networks:
+      - microservices
+    deploy: *app-deploy
+
+  merchant:
+    image: ${REGISTRY:-local}/merchant:${TAG:-latest}
+    build:
+      context: ./services/merchant
+      dockerfile: ../../docker/go-service.Dockerfile
+    environment:
+      APP_NAME: merchant
+      APP_URL: http://merchant:8000
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      DATABASE_URL: postgres://${MERCHANT_DB_USERNAME}:${MERCHANT_DB_PASSWORD}@postgres:5432/${MERCHANT_DB_DATABASE}
+      REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
+    networks:
+      - microservices
+    deploy: *app-deploy
+
+  webadmin:
+    image: ${REGISTRY:-local}/webadmin:${TAG:-latest}
+    build:
+      context: ./services/webadmin
+      dockerfile: ../../docker/webadmin.Dockerfile
+    environment:
+      # Server-side (SSR) base URL, resolves inside the overlay network
+      NUXT_API_BASE_URL: http://kong:8000/api
+      # Client-side (browser) base URL, must be reachable by users
+      NUXT_PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://127.0.0.1:8000/api}
+    networks:
+      - microservices
+    deploy: *app-deploy
+
+configs:
+  # Swarm configs are immutable: bump the version after editing a file
+  kong_config:
+    name: kong_config_v${KONG_CONFIG_VERSION:-1}
+    file: ./kong/kong.yml
+  postgres_init:
+    name: postgres_init_v1
+    file: ./docker/postgres/init-databases.sql
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  microservices:
+    driver: overlay

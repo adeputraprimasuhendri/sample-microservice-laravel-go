@@ -1,0 +1,1299 @@
+openapi: 3.1.0
+info:
+  title: Catalog Service API
+  version: 1.0.0
+  description: Category, product, and pricing management for the catalog microservice.
+
+servers:
+  - url: /api
+    description: Default API prefix
+
+tags:
+  - name: Categories
+    description: Hierarchical category tree management.
+  - name: Products
+    description: Product CRUD with filtering and pagination.
+  - name: Product Prices
+    description: Per-product, per-type pricing (retail, wholesale, member, etc.).
+  - name: Spec Types
+    description: Predefined specification types (e.g. RAM, Weight, Color).
+  - name: Product Specs
+    description: Per-product specification values.
+
+paths:
+  # ── Categories ──────────────────────────────────────────────
+
+  /categories:
+    post:
+      operationId: createCategory
+      summary: Create a category
+      description: >
+        Create a root category (omit `parent_id`) or a child category
+        (set `parent_id` to an existing category ID).
+      tags: [Categories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreCategoryRequest"
+            example:
+              name: Footwear
+              slug: footwear
+              parent_id: null
+              sort_order: 0
+      responses:
+        "201":
+          description: Category created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /categories/tree:
+    get:
+      operationId: getCategoryTree
+      summary: Return the full nested tree
+      description: >
+        Returns every category arranged as a nested tree.
+        Pass `root_id` to start from a specific node instead of the top level.
+        Pass `max_depth` to limit how many levels deep the tree goes.
+      tags: [Categories]
+      parameters:
+        - name: root_id
+          in: query
+          required: false
+          description: Start the tree from this category instead of the top level.
+          schema:
+            type: integer
+            format: int64
+          example: 5
+        - name: max_depth
+          in: query
+          required: false
+          description: Maximum nesting depth (minimum 1).
+          schema:
+            type: integer
+            minimum: 1
+          example: 3
+      responses:
+        "200":
+          description: Nested category tree.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TreeNode"
+              example:
+                - id: 1
+                  name: Electronics
+                  slug: electronics
+                  parent_id: null
+                  sort_order: 0
+                  children:
+                    - id: 3
+                      name: Laptops
+                      slug: laptops
+                      parent_id: 1
+                      sort_order: 0
+                      children: []
+                    - id: 4
+                      name: Phones
+                      slug: phones
+                      parent_id: 1
+                      sort_order: 1
+                      children: []
+                - id: 2
+                  name: Clothing
+                  slug: clothing
+                  parent_id: null
+                  sort_order: 1
+                  children: []
+        "400":
+          description: Invalid query parameter (e.g. non-existent `root_id`).
+
+  /categories/{category}:
+    get:
+      operationId: getCategory
+      summary: Fetch a single category
+      description: Returns the category with its immediate children eager-loaded.
+      tags: [Categories]
+      parameters:
+        - $ref: "#/components/parameters/CategoryId"
+      responses:
+        "200":
+          description: Category with children.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CategoryWithChildren"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      operationId: updateCategory
+      summary: Update a category
+      description: >
+        Rename, reorder, or move a category.
+        Only include the fields you want to change.
+        When changing `parent_id`, the server verifies the move would not
+        create a cycle in the tree. Set `parent_id` to `null` to promote a
+        child to a root category.
+      tags: [Categories]
+      parameters:
+        - $ref: "#/components/parameters/CategoryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCategoryRequest"
+            examples:
+              rename:
+                summary: Rename a category
+                value:
+                  name: Notebooks
+                  slug: notebooks
+              move:
+                summary: Move under a new parent
+                value:
+                  parent_id: 7
+              reorder:
+                summary: Change sort position
+                value:
+                  sort_order: 5
+      responses:
+        "200":
+          description: Updated category.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteCategory
+      summary: Delete a leaf category
+      description: >
+        Deletes the category only if it has no children.
+        Returns 422 when the category still has child categories —
+        move or remove them first.
+      tags: [Categories]
+      parameters:
+        - $ref: "#/components/parameters/CategoryId"
+      responses:
+        "204":
+          description: Category deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Category has children and cannot be deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorBody"
+
+  /categories/{category}/ancestors:
+    get:
+      operationId: getCategoryAncestors
+      summary: Get ancestor breadcrumb path
+      description: >
+        Returns an ordered array from the root category down to the
+        requested category, suitable for rendering a breadcrumb trail.
+      tags: [Categories]
+      parameters:
+        - $ref: "#/components/parameters/CategoryId"
+      responses:
+        "200":
+          description: Breadcrumb path from root to the target node.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Products ────────────────────────────────────────────────
+
+  /products:
+    get:
+      operationId: listProducts
+      summary: List products
+      description: >
+        Paginated product listing with optional filters for search, category,
+        and active status. Each product includes its prices array.
+        Default sort is newest first.
+      tags: [Products]
+      parameters:
+        - name: merchant_id
+          in: query
+          required: false
+          description: Filter by merchant (external ID from merchant service).
+          schema:
+            type: integer
+            format: int64
+          example: 42
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive name search.
+          schema:
+            type: string
+          example: laptop
+        - name: category_id
+          in: query
+          required: false
+          description: Filter by category.
+          schema:
+            type: integer
+            format: int64
+          example: 3
+        - name: is_active
+          in: query
+          required: false
+          description: Filter by active status.
+          schema:
+            type: boolean
+          example: true
+        - name: sort
+          in: query
+          required: false
+          description: Sort order.
+          schema:
+            type: string
+            enum: [name, newest, oldest]
+            default: newest
+        - name: page
+          in: query
+          required: false
+          description: Page number (minimum 1).
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+      responses:
+        "200":
+          description: Paginated product list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedProducts"
+        "400":
+          description: Invalid query parameter.
+
+    post:
+      operationId: createProduct
+      summary: Create a product
+      description: >
+        Creates a product without prices. Add prices separately via
+        `POST /products/{product}/prices`.
+      tags: [Products]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreProductRequest"
+            example:
+              merchant_id: 42
+              category_id: 3
+              name: "MacBook Pro 16\""
+              slug: macbook-pro-16
+              description: "Apple MacBook Pro with M4 chip."
+              sku: MBP-16-M4
+              stock_quantity: 50
+              is_active: true
+      responses:
+        "201":
+          description: Product created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /products/{product}:
+    get:
+      operationId: getProduct
+      summary: Fetch a single product
+      description: Returns the product with its category and prices eager-loaded.
+      tags: [Products]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: Product with category and prices.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductFull"
+              example:
+                id: 1
+                merchant_id: 42
+                category_id: 3
+                name: "MacBook Pro 16\""
+                slug: macbook-pro-16
+                description: "Apple MacBook Pro with M4 chip."
+                sku: MBP-16-M4
+                stock_quantity: 50
+                is_active: true
+                created_at: "2026-12-22T10:00:00Z"
+                updated_at: "2026-12-22T10:00:00Z"
+                category:
+                  id: 3
+                  name: Laptops
+                  slug: laptops
+                  parent_id: 1
+                  sort_order: 0
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+                prices:
+                  - id: 1
+                    product_id: 1
+                    price_type: retail
+                    amount: "2499.00"
+                    currency: USD
+                    created_at: "2026-12-22T10:00:00Z"
+                    updated_at: "2026-12-22T10:00:00Z"
+                  - id: 2
+                    product_id: 1
+                    price_type: wholesale
+                    amount: "2199.00"
+                    currency: USD
+                    created_at: "2026-12-22T10:00:00Z"
+                    updated_at: "2026-12-22T10:00:00Z"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      operationId: updateProduct
+      summary: Update a product
+      description: >
+        Partial update — only include the fields you want to change.
+        To manage prices, use the product prices endpoints.
+      tags: [Products]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProductRequest"
+            examples:
+              deactivate:
+                summary: Deactivate product
+                value:
+                  is_active: false
+              restock:
+                summary: Update stock
+                value:
+                  stock_quantity: 120
+              move_category:
+                summary: Move to another category
+                value:
+                  category_id: 5
+      responses:
+        "200":
+          description: Updated product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteProduct
+      summary: Delete a product
+      description: Deletes the product and all its prices (cascade).
+      tags: [Products]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "204":
+          description: Product deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Product Prices ──────────────────────────────────────────
+
+  /products/{product}/prices:
+    get:
+      operationId: listProductPrices
+      summary: List prices for a product
+      description: Returns all prices for the product, ordered by type.
+      tags: [Product Prices]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: Price list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductPrice"
+              example:
+                - id: 1
+                  product_id: 1
+                  price_type: retail
+                  amount: "2499.00"
+                  currency: USD
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+                - id: 2
+                  product_id: 1
+                  price_type: wholesale
+                  amount: "2199.00"
+                  currency: USD
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+        "404":
+          description: Product not found.
+
+    post:
+      operationId: createProductPrice
+      summary: Add a price to a product
+      description: >
+        Each product can have one price per type. Attempting to add a
+        duplicate type returns 422.
+      tags: [Product Prices]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreProductPriceRequest"
+            example:
+              price_type: retail
+              amount: "2499.00"
+              currency: USD
+      responses:
+        "201":
+          description: Price created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPrice"
+        "404":
+          description: Product not found.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /products/{product}/prices/{price}:
+    patch:
+      operationId: updateProductPrice
+      summary: Update a price
+      description: >
+        Partial update — only include the fields you want to change.
+        Changing `price_type` to one that already exists returns 422.
+      tags: [Product Prices]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+        - $ref: "#/components/parameters/PriceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProductPriceRequest"
+            examples:
+              change_amount:
+                summary: Update amount
+                value:
+                  amount: "2299.00"
+              change_currency:
+                summary: Change currency
+                value:
+                  currency: EUR
+      responses:
+        "200":
+          description: Updated price.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPrice"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteProductPrice
+      summary: Remove a price
+      tags: [Product Prices]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+        - $ref: "#/components/parameters/PriceId"
+      responses:
+        "204":
+          description: Price deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ── Spec Types ──────────────────────────────────────────────
+
+  /spec-types:
+    get:
+      operationId: listSpecTypes
+      summary: List all spec types
+      description: Returns all defined spec types, ordered by name.
+      tags: [Spec Types]
+      responses:
+        "200":
+          description: Spec type list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SpecType"
+              example:
+                - id: 1
+                  name: RAM
+                  data_type: text
+                  unit: GB
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+                - id: 2
+                  name: Weight
+                  data_type: number
+                  unit: kg
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+
+    post:
+      operationId: createSpecType
+      summary: Create a spec type
+      tags: [Spec Types]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreSpecTypeRequest"
+            example:
+              name: RAM
+              data_type: text
+              unit: GB
+      responses:
+        "201":
+          description: Spec type created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecType"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /spec-types/{spec_type}:
+    patch:
+      operationId: updateSpecType
+      summary: Update a spec type
+      tags: [Spec Types]
+      parameters:
+        - $ref: "#/components/parameters/SpecTypeId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSpecTypeRequest"
+      responses:
+        "200":
+          description: Updated spec type.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpecType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteSpecType
+      summary: Delete a spec type
+      description: >
+        Refuses deletion if any products use this spec type.
+      tags: [Spec Types]
+      parameters:
+        - $ref: "#/components/parameters/SpecTypeId"
+      responses:
+        "204":
+          description: Spec type deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Spec type is in use by products.
+
+  # ── Product Specs ───────────────────────────────────────────
+
+  /products/{product}/specs:
+    get:
+      operationId: listProductSpecs
+      summary: List specs for a product
+      description: Returns all spec values for the product with their spec types.
+      tags: [Product Specs]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: Product spec list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductSpecWithType"
+              example:
+                - id: 1
+                  product_id: 1
+                  spec_type_id: 1
+                  value: "16"
+                  created_at: "2026-12-22T10:00:00Z"
+                  updated_at: "2026-12-22T10:00:00Z"
+                  spec_type:
+                    id: 1
+                    name: RAM
+                    data_type: text
+                    unit: GB
+                    created_at: "2026-12-22T10:00:00Z"
+                    updated_at: "2026-12-22T10:00:00Z"
+        "404":
+          description: Product not found.
+
+    post:
+      operationId: createProductSpec
+      summary: Add a spec to a product
+      description: >
+        Each product can have one value per spec type. Attempting to add a
+        duplicate spec type returns 422.
+      tags: [Product Specs]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreProductSpecRequest"
+            example:
+              spec_type_id: 1
+              value: "16"
+      responses:
+        "201":
+          description: Spec created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSpec"
+        "404":
+          description: Product not found.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /products/{product}/specs/{spec}:
+    patch:
+      operationId: updateProductSpec
+      summary: Update a product spec
+      tags: [Product Specs]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+        - $ref: "#/components/parameters/SpecId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProductSpecRequest"
+      responses:
+        "200":
+          description: Updated spec.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSpec"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteProductSpec
+      summary: Remove a spec from a product
+      tags: [Product Specs]
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+        - $ref: "#/components/parameters/SpecId"
+      responses:
+        "204":
+          description: Spec deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  parameters:
+    CategoryId:
+      name: category
+      in: path
+      required: true
+      description: Category ID.
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+    ProductId:
+      name: product
+      in: path
+      required: true
+      description: Product ID.
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+    PriceId:
+      name: price
+      in: path
+      required: true
+      description: Product price ID.
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+    SpecTypeId:
+      name: spec_type
+      in: path
+      required: true
+      description: Spec type ID.
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+    SpecId:
+      name: spec
+      in: path
+      required: true
+      description: Product spec ID.
+      schema:
+        type: integer
+        format: int64
+      example: 1
+
+  schemas:
+    # ── Category schemas ────────────────────────────────────
+
+    Category:
+      type: object
+      required: [id, name, slug, parent_id, sort_order, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: Electronics
+        slug:
+          type: string
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          example: electronics
+        parent_id:
+          type: integer
+          format: int64
+          nullable: true
+          example: null
+        sort_order:
+          type: integer
+          format: int64
+          example: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CategoryWithChildren:
+      allOf:
+        - $ref: "#/components/schemas/Category"
+        - type: object
+          properties:
+            children:
+              type: array
+              items:
+                $ref: "#/components/schemas/Category"
+
+    TreeNode:
+      type: object
+      required: [id, name, slug, parent_id, sort_order, children]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        slug:
+          type: string
+        parent_id:
+          type: integer
+          format: int64
+          nullable: true
+        sort_order:
+          type: integer
+          format: int64
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/TreeNode"
+
+    StoreCategoryRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          example: Footwear
+        slug:
+          type: string
+          maxLength: 255
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          example: footwear
+        parent_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: Omit or set to null for a root category.
+        sort_order:
+          type: integer
+          format: int64
+          description: Defaults to 0.
+
+    UpdateCategoryRequest:
+      type: object
+      description: Include only the fields you want to change.
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        slug:
+          type: string
+          maxLength: 255
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        parent_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: Set to a category ID to move, or null to make root.
+        sort_order:
+          type: integer
+          format: int64
+          minimum: 0
+
+    # ── Product schemas ─────────────────────────────────────
+
+    Product:
+      type: object
+      required: [id, merchant_id, category_id, name, slug, sku, stock_quantity, is_active, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        merchant_id:
+          type: integer
+          format: int64
+          description: External reference to the merchant service.
+          example: 42
+        category_id:
+          type: integer
+          format: int64
+          example: 3
+        name:
+          type: string
+          example: "MacBook Pro 16\""
+        slug:
+          type: string
+          example: macbook-pro-16
+        description:
+          type: string
+          nullable: true
+          example: "Apple MacBook Pro with M4 chip."
+        sku:
+          type: string
+          example: MBP-16-M4
+        stock_quantity:
+          type: integer
+          format: int64
+          example: 50
+        is_active:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ProductFull:
+      description: Product with category, prices, and specs eager-loaded.
+      allOf:
+        - $ref: "#/components/schemas/Product"
+        - type: object
+          properties:
+            category:
+              $ref: "#/components/schemas/Category"
+            prices:
+              type: array
+              items:
+                $ref: "#/components/schemas/ProductPrice"
+            specs:
+              type: array
+              items:
+                $ref: "#/components/schemas/ProductSpecWithType"
+
+    PaginatedProducts:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductFull"
+        current_page:
+          type: integer
+          example: 1
+        last_page:
+          type: integer
+          example: 5
+        per_page:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 95
+        from:
+          type: integer
+          nullable: true
+          example: 1
+        to:
+          type: integer
+          nullable: true
+          example: 20
+
+    StoreProductRequest:
+      type: object
+      required: [merchant_id, category_id, name, slug, sku]
+      properties:
+        merchant_id:
+          type: integer
+          format: int64
+          description: Merchant ID from the merchant service.
+          example: 42
+        category_id:
+          type: integer
+          format: int64
+          example: 3
+        name:
+          type: string
+          maxLength: 255
+          example: "MacBook Pro 16\""
+        slug:
+          type: string
+          maxLength: 255
+          example: macbook-pro-16
+        description:
+          type: string
+          nullable: true
+          maxLength: 10000
+        sku:
+          type: string
+          maxLength: 100
+          example: MBP-16-M4
+        stock_quantity:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Defaults to 0.
+        is_active:
+          type: boolean
+          description: Defaults to true.
+
+    UpdateProductRequest:
+      type: object
+      description: Include only the fields you want to change.
+      properties:
+        merchant_id:
+          type: integer
+          format: int64
+          description: Transfer product to another merchant.
+        category_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          maxLength: 255
+        slug:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+          maxLength: 10000
+        sku:
+          type: string
+          maxLength: 100
+        stock_quantity:
+          type: integer
+          format: int64
+          minimum: 0
+        is_active:
+          type: boolean
+
+    # ── Product Price schemas ───────────────────────────────
+
+    ProductPrice:
+      type: object
+      required: [id, product_id, price_type, amount, currency, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        product_id:
+          type: integer
+          format: int64
+          example: 1
+        price_type:
+          type: string
+          description: Freeform type label (e.g. retail, wholesale, member).
+          example: retail
+        amount:
+          type: string
+          description: Exact decimal value.
+          example: "2499.00"
+        currency:
+          type: string
+          description: ISO 4217 currency code. Defaults to USD.
+          example: USD
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    StoreProductPriceRequest:
+      type: object
+      required: [price_type, amount]
+      properties:
+        price_type:
+          type: string
+          maxLength: 50
+          description: Must be unique per product.
+          example: retail
+        amount:
+          type: string
+          description: Exact decimal value, >= 0.
+          example: "2499.00"
+        currency:
+          type: string
+          maxLength: 3
+          description: ISO 4217 code. Defaults to USD.
+          example: USD
+
+    UpdateProductPriceRequest:
+      type: object
+      description: Include only the fields you want to change.
+      properties:
+        price_type:
+          type: string
+          maxLength: 50
+          example: wholesale
+        amount:
+          type: string
+          description: Exact decimal value, >= 0.
+          example: "2199.00"
+        currency:
+          type: string
+          maxLength: 3
+          example: EUR
+
+    # ── Spec Type schemas ───────────────────────────────────
+
+    SpecType:
+      type: object
+      required: [id, name, data_type, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: RAM
+        data_type:
+          type: string
+          enum: [text, number, boolean]
+          example: text
+        unit:
+          type: string
+          nullable: true
+          description: Unit of measurement (e.g. GB, kg, inches).
+          example: GB
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    StoreSpecTypeRequest:
+      type: object
+      required: [name, data_type]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          example: RAM
+        data_type:
+          type: string
+          enum: [text, number, boolean]
+          example: text
+        unit:
+          type: string
+          nullable: true
+          maxLength: 50
+          example: GB
+
+    UpdateSpecTypeRequest:
+      type: object
+      description: Include only the fields you want to change.
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        data_type:
+          type: string
+          enum: [text, number, boolean]
+        unit:
+          type: string
+          nullable: true
+          maxLength: 50
+
+    # ── Product Spec schemas ────────────────────────────────
+
+    ProductSpec:
+      type: object
+      required: [id, product_id, spec_type_id, value, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        product_id:
+          type: integer
+          format: int64
+          example: 1
+        spec_type_id:
+          type: integer
+          format: int64
+          example: 1
+        value:
+          type: string
+          example: "16"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ProductSpecWithType:
+      description: Product spec with its spec type eager-loaded.
+      allOf:
+        - $ref: "#/components/schemas/ProductSpec"
+        - type: object
+          properties:
+            spec_type:
+              $ref: "#/components/schemas/SpecType"
+
+    StoreProductSpecRequest:
+      type: object
+      required: [spec_type_id, value]
+      properties:
+        spec_type_id:
+          type: integer
+          format: int64
+          description: Must reference an existing spec type.
+          example: 1
+        value:
+          type: string
+          maxLength: 1000
+          example: "16"
+
+    UpdateProductSpecRequest:
+      type: object
+      description: Include only the fields you want to change.
+      properties:
+        spec_type_id:
+          type: integer
+          format: int64
+          description: Must reference an existing spec type.
+        value:
+          type: string
+          maxLength: 1000
+
+    # ── Shared schemas ──────────────────────────────────────
+
+    ValidationErrorBody:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "The price_type field is required."
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+  responses:
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+                example: "Not found."
+
+    ValidationError:
+      description: Validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationErrorBody"
