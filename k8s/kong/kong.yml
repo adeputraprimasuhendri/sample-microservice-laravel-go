@@ -1,0 +1,188 @@
+_format_version: "3.0"
+_transform: true
+
+# ──────────────────────────────────────────────
+# Consumers (API clients that hold JWT credentials)
+# ──────────────────────────────────────────────
+consumers:
+  - username: webadmin-app
+    custom_id: webadmin
+  - username: mobile-app
+    custom_id: mobile
+  - username: third-party
+    custom_id: third-party
+
+# JWT credentials for each consumer
+# IMPORTANT: Replace these secrets with your own in production
+jwt_secrets:
+  - consumer: webadmin-app
+    key: webadmin-issuer
+    secret: your-webadmin-secret-change-me-in-production
+    algorithm: HS256
+  - consumer: mobile-app
+    key: mobile-issuer
+    secret: your-mobile-secret-change-me-in-production
+    algorithm: HS256
+  - consumer: third-party
+    key: third-party-issuer
+    secret: your-third-party-secret-change-me-in-production
+    algorithm: HS256
+
+# ──────────────────────────────────────────────
+# Services & Routes
+# ──────────────────────────────────────────────
+services:
+  # Auth Service — all routes under /api/auth
+  - name: auth-service
+    url: http://auth:8000/api
+    routes:
+      - name: auth-api
+        paths:
+          - /api/auth
+        strip_path: true
+        protocols:
+          - http
+          - https
+
+      - name: auth-health
+        paths:
+          - /auth/up
+        strip_path: false
+        protocols:
+          - http
+
+  # Catalog Service — admin routes (JWT protected via plugin below)
+  - name: catalog-service
+    url: http://catalog:8000/api
+    routes:
+      - name: catalog-api
+        paths:
+          - /api/catalog
+        strip_path: true
+        protocols:
+          - http
+          - https
+      - name: catalog-health
+        paths:
+          - /catalog/up
+        strip_path: false
+        protocols:
+          - http
+
+  # Catalog Service — public read-only routes (no JWT)
+  - name: catalog-public-service
+    url: http://catalog:8000/api/public
+    routes:
+      - name: catalog-public-api
+        paths:
+          - /api/catalog/public
+        strip_path: true
+        protocols:
+          - http
+          - https
+
+  # Merchant Service — all API routes protected
+  - name: merchant-service
+    url: http://merchant:8000/api
+    routes:
+      - name: merchant-api
+        paths:
+          - /api/merchant
+        strip_path: true
+        protocols:
+          - http
+          - https
+      - name: merchant-health
+        paths:
+          - /merchant/up
+        strip_path: false
+        protocols:
+          - http
+
+  # Web Admin (Nuxt frontend) — no JWT, serves static/SSR
+  - name: webadmin-service
+    url: http://webadmin:3000
+    routes:
+      - name: webadmin
+        paths:
+          - /
+        strip_path: false
+        protocols:
+          - http
+          - https
+
+# ──────────────────────────────────────────────
+# Plugins
+# ──────────────────────────────────────────────
+plugins:
+  # ── JWT Authentication (applied to protected routes only) ──
+
+  # Catalog API
+  - name: jwt
+    route: catalog-api
+    config:
+      claims_to_verify:
+        - exp
+      header_names:
+        - Authorization
+      key_claim_name: iss
+      run_on_preflight: false
+
+  # Merchant API
+  - name: jwt
+    route: merchant-api
+    config:
+      claims_to_verify:
+        - exp
+      header_names:
+        - Authorization
+      key_claim_name: iss
+      run_on_preflight: false
+
+  # ── Forward consumer info to upstream services ──
+  # Kong sets X-Consumer-Username and X-Consumer-Custom-ID headers
+  # automatically when JWT is validated. No extra plugin needed.
+
+  # ── Rate limiting ──
+  - name: rate-limiting
+    config:
+      minute: 100
+      policy: local
+
+  # Rate limit stricter on auth routes (prevent brute force)
+  - name: rate-limiting
+    route: auth-api
+    config:
+      minute: 20
+      policy: local
+
+  # ── CORS ──
+  - name: cors
+    config:
+      origins:
+        - "*"
+      methods:
+        - GET
+        - POST
+        - PUT
+        - PATCH
+        - DELETE
+        - OPTIONS
+      headers:
+        - Content-Type
+        - Authorization
+        - Accept
+      credentials: true
+      max_age: 3600
+
+  # ── Request logging ──
+  - name: file-log
+    config:
+      path: /dev/stdout
+      reopen: false
+
+  # ── Request size limiting ──
+  - name: request-size-limiting
+    config:
+      allowed_payload_size: 10
+      size_unit: megabytes

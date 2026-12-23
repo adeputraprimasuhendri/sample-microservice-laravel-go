@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: merchant
+spec:
+  replicas: 2
+  minReadySeconds: 10
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # start-first
+  selector:
+    matchLabels: {app: merchant}
+  template:
+    metadata:
+      labels: {app: merchant}
+    spec:
+      enableServiceLinks: false   # stops injected KONG_PORT / REDIS_PORT variables
+      containers:
+        - name: merchant
+          image: local/merchant
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: APP_NAME, value: "merchant"}
+            - {name: APP_URL, value: "http://merchant:8000"}
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_PORT, value: "8000"}
+            - {name: MERCHANT_DB_USERNAME, valueFrom: {secretKeyRef: {name: merchant-secrets, key: MERCHANT_DB_USERNAME}}}
+            - {name: MERCHANT_DB_PASSWORD, valueFrom: {secretKeyRef: {name: merchant-secrets, key: MERCHANT_DB_PASSWORD}}}
+            - {name: MERCHANT_DB_DATABASE, valueFrom: {secretKeyRef: {name: merchant-secrets, key: MERCHANT_DB_DATABASE}}}
+            - {name: DATABASE_URL, value: "postgres://$(MERCHANT_DB_USERNAME):$(MERCHANT_DB_PASSWORD)@postgres:5432/$(MERCHANT_DB_DATABASE)"}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+          ports:
+            - {containerPort: 8000}
+          readinessProbe:
+            tcpSocket: {port: 8000}

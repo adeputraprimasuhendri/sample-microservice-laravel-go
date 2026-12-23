@@ -44,14 +44,3 @@ spec:
       volumes:
         - name: config
           configMap: {name: kong-config}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: kong
-spec:
-  type: LoadBalancer
-  selector: {app: kong}
-  ports:
-    - {name: proxy, port: 8000, targetPort: 8000}
-    - {name: proxy-ssl, port: 8443, targetPort: 8443}

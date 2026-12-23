@@ -1,5 +1,6 @@
 <template>
   <div>
+<!--    <StoreNavigation />-->
     <slot />
   </div>
 </template>

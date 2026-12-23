@@ -59,8 +59,8 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: app
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -70,7 +70,7 @@ services:
     networks:
       - microservices
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -105,7 +105,7 @@ services:
       SERVER_PORT: "8000"
       DATABASE_URL: postgres://${AUTH_DB_USERNAME}:${AUTH_DB_PASSWORD}@postgres:5432/${AUTH_DB_DATABASE}
       REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET}
       JWT_TTL: "60"
     networks:
       - microservices
@@ -160,7 +160,7 @@ services:
 configs:
   # Swarm configs are immutable: bump the version after editing a file
   kong_config:
-    name: kong_config_v${KONG_CONFIG_VERSION:-1}
+    name: kong_config_v${KONG_CONFIG_VERSION:-4}
     file: ./kong/kong.yml
   postgres_init:
     name: postgres_init_v1

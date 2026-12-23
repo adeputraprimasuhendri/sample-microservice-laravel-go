@@ -51,7 +51,7 @@ services:
         protocols:
           - http
 
-  # Catalog Service — all API routes protected
+  # Catalog Service — admin routes (JWT protected via plugin below)
   - name: catalog-service
     url: http://catalog:8000/api
     routes:
@@ -68,6 +68,18 @@ services:
         strip_path: false
         protocols:
           - http
+
+  # Catalog Service — public read-only routes (no JWT)
+  - name: catalog-public-service
+    url: http://catalog:8000/api/public
+    routes:
+      - name: catalog-public-api
+        paths:
+          - /api/catalog/public
+        strip_path: true
+        protocols:
+          - http
+          - https
 
   # Merchant Service — all API routes protected
   - name: merchant-service

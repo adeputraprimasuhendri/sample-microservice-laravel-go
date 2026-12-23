@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+spec:
+  replicas: 2
+  minReadySeconds: 10
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # start-first
+  selector:
+    matchLabels: {app: auth}
+  template:
+    metadata:
+      labels: {app: auth}
+    spec:
+      enableServiceLinks: false   # stops injected KONG_PORT / REDIS_PORT variables
+      containers:
+        - name: auth
+          image: local/auth
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: APP_NAME, value: "auth"}
+            - {name: APP_URL, value: "http://auth:8000"}
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_PORT, value: "8000"}
+            - {name: AUTH_DB_USERNAME, valueFrom: {secretKeyRef: {name: auth-secrets, key: AUTH_DB_USERNAME}}}
+            - {name: AUTH_DB_PASSWORD, valueFrom: {secretKeyRef: {name: auth-secrets, key: AUTH_DB_PASSWORD}}}
+            - {name: AUTH_DB_DATABASE, valueFrom: {secretKeyRef: {name: auth-secrets, key: AUTH_DB_DATABASE}}}
+            - {name: DATABASE_URL, value: "postgres://$(AUTH_DB_USERNAME):$(AUTH_DB_PASSWORD)@postgres:5432/$(AUTH_DB_DATABASE)"}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+            - {name: JWT_SECRET, valueFrom: {secretKeyRef: {name: auth-secrets, key: JWT_SECRET}}}
+            - {name: JWT_TTL, value: "60"}
+          ports:
+            - {containerPort: 8000}
+          readinessProbe:
+            tcpSocket: {port: 8000}

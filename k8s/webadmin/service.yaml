@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: webadmin
+spec:
+  selector: {app: webadmin}
+  ports:
+    - {name: http, port: 3000, targetPort: 3000}

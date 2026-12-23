@@ -11,6 +11,8 @@ import (
 	"app/handlers/productprices"
 	"app/handlers/products"
 	"app/handlers/productspecs"
+	publiccategories "app/handlers/public/categories"
+	publicproducts "app/handlers/public/products"
 	"app/handlers/spectypes"
 )
 
@@ -47,6 +49,16 @@ func API(route *routing.Router, cfg *config.Config) {
 	route.Post("/spec-types", spectypes.Store)
 	route.Patch("/spec-types/{spec_type}", spectypes.Update)
 	route.Delete("/spec-types/{spec_type}", spectypes.Destroy)
+
+	// Public API (read-only, no auth required)
+	route.Prefix("/public").Group(func(route *routing.Router) {
+		route.Get("/products", publicproducts.Index)
+		route.Get("/products/{product}", publicproducts.Show)
+
+		route.Get("/categories/tree", publiccategories.Tree)
+		route.Get("/categories/{category}", publiccategories.Show)
+		route.Get("/categories/{category}/ancestors", publiccategories.Ancestors)
+	})
 }
 
 func version(*web.Request) *web.Response {
