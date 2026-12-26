@@ -1,0 +1,1 @@
+ export $(grep -v '^#' .env | grep -v '^$' | xargs) && docker stack deploy -c docker-compose.yml microservices

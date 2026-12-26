@@ -17,8 +17,11 @@
       <div class="rounded-xl bg-white shadow-sm ring-1 ring-gray-900/5 p-6 mb-8">
         <div class="sm:flex sm:items-start sm:justify-between">
           <div class="flex items-start gap-x-5">
-            <div class="size-16 flex-none rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xl font-bold text-white uppercase shadow-lg shadow-indigo-500/25">
-              {{ product.name?.charAt(0) }}
+            <div class="size-16 flex-none rounded-xl overflow-hidden shadow-lg" :class="firstImageUrl ? '' : 'bg-gradient-to-br from-indigo-500 to-purple-600 shadow-indigo-500/25'">
+              <img v-if="firstImageUrl" :src="firstImageUrl" :alt="product.name" class="size-full object-cover" />
+              <div v-else class="flex size-full items-center justify-center text-xl font-bold text-white uppercase">
+                {{ product.name?.charAt(0) }}
+              </div>
             </div>
             <div>
               <h1 class="text-xl font-semibold text-gray-900">{{ product.name }}</h1>
@@ -162,6 +165,46 @@
             <p v-if="product.description" class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{{ product.description }}</p>
             <p v-else class="text-sm text-gray-400 italic">No description provided.</p>
           </div>
+        </div>
+      </div>
+
+      <!-- Images Card -->
+      <div class="rounded-xl bg-white shadow-sm ring-1 ring-gray-900/5 mb-8">
+        <div class="border-b border-gray-100 px-6 py-4 flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-semibold text-gray-900">Images</h2>
+            <p class="mt-0.5 text-xs text-gray-500">{{ images.length }} {{ images.length === 1 ? 'image' : 'images' }} uploaded</p>
+          </div>
+          <label class="cursor-pointer text-xs font-semibold text-indigo-600 hover:text-indigo-500">
+            <span>{{ uploading ? 'Uploading...' : '+ Upload image' }}</span>
+            <input type="file" accept="image/*" multiple class="sr-only" :disabled="uploading" @change="onUploadImages" />
+          </label>
+        </div>
+
+        <p v-if="imageError" class="px-6 pt-3 text-xs text-red-600">{{ imageError }}</p>
+
+        <div v-if="images.length" class="p-6">
+          <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            <div v-for="img in images" :key="img.id" class="group relative overflow-hidden rounded-lg bg-gray-100">
+              <img v-if="imageUrls[img.id]" :src="imageUrls[img.id]" :alt="img.original_name" class="aspect-square size-full object-cover" />
+              <div v-else class="flex aspect-square items-center justify-center">
+                <svg class="size-8 animate-spin text-gray-300" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" class="opacity-25" /><path d="M4 12a8 8 0 018-8" stroke="currentColor" stroke-width="4" stroke-linecap="round" class="opacity-75" /></svg>
+              </div>
+              <div class="absolute inset-0 flex items-end bg-gradient-to-t from-black/50 to-transparent opacity-0 transition-opacity group-hover:opacity-100">
+                <div class="flex w-full items-center justify-between px-3 py-2">
+                  <span class="truncate text-xs text-white">{{ img.original_name }}</span>
+                  <button type="button" class="shrink-0 rounded-full bg-red-600 p-1 text-white hover:bg-red-500 cursor-pointer" @click="onDeleteImage(img.id)">
+                    <svg class="size-3.5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z" clip-rule="evenodd" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="px-6 py-10 text-center">
+          <svg class="mx-auto size-10 text-gray-300" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M1 5.25A2.25 2.25 0 0 1 3.25 3h13.5A2.25 2.25 0 0 1 19 5.25v9.5A2.25 2.25 0 0 1 16.75 17H3.25A2.25 2.25 0 0 1 1 14.75v-9.5Zm1.5 5.81v3.69c0 .414.336.75.75.75h13.5a.75.75 0 0 0 .75-.75v-2.69l-2.22-2.219a.75.75 0 0 0-1.06 0l-1.91 1.909a.75.75 0 0 1-1.06 0L6.97 7.53a.75.75 0 0 0-1.06 0L2.5 10.94v.12ZM12.5 7a1 1 0 1 1 2 0 1 1 0 0 1-2 0Z" clip-rule="evenodd" /></svg>
+          <p class="mt-2 text-sm text-gray-500">No images yet</p>
+          <p class="text-xs text-gray-400">Click "+ Upload image" to add product photos.</p>
         </div>
       </div>
 
@@ -356,6 +399,7 @@
 
 <script setup lang="ts">
 import type { ProductPrice, ProductSpec } from '~/composables/useProducts'
+import type { MediaFile } from '~/composables/useMedia'
 
 const route = useRoute()
 const router = useRouter()
@@ -364,6 +408,7 @@ const { getPrices, createPrice, updatePrice, deletePrice } = useProductPrices()
 const { getSpecs, createSpec, updateSpec, deleteSpec } = useProductSpecs()
 const { getSpecTypes } = useSpecTypes()
 const { getMerchantProfile } = useMerchantProfiles()
+const { getFiles, getFileUrl, uploadFile, deleteFile } = useMedia()
 
 const id = Number(route.params.id)
 const { data: product, error, status } = await getProduct(id)
@@ -377,6 +422,61 @@ const { data: merchantProfile } = product.value?.merchant_id
 const priceError = ref('')
 const showAddPrice = ref(false)
 const showAddSpec = ref(false)
+
+// --- Images ---
+const imageParams = reactive({ entity_type: 'product', entity_id: id, sort: 'sort_order' as const })
+const { data: imageResult, refresh: refreshImages } = await getFiles(imageParams)
+const images = computed<MediaFile[]>(() => imageResult.value?.data ?? [])
+const imageUrls = ref<Record<number, string>>({})
+const imageError = ref('')
+const uploading = ref(false)
+
+const firstImageUrl = computed(() => {
+  const first = images.value[0]
+  return first ? imageUrls.value[first.id] : null
+})
+
+function loadImageUrls() {
+  for (const img of images.value) {
+    if (!imageUrls.value[img.id]) {
+      const result = getFileUrl(img.id)
+      imageUrls.value[img.id] = result.url
+    }
+  }
+}
+
+watch(images, () => loadImageUrls(), { immediate: true })
+
+async function onUploadImages(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = input.files
+  if (!files?.length) return
+
+  uploading.value = true
+  imageError.value = ''
+  try {
+    for (let i = 0; i < files.length; i++) {
+      await uploadFile(files[i], { entity_type: 'product', entity_id: id, sort_order: images.value.length + i })
+    }
+    await refreshImages()
+  } catch (e: any) {
+    imageError.value = e.data?.message || e.message || 'Failed to upload image'
+  } finally {
+    uploading.value = false
+    input.value = ''
+  }
+}
+
+async function onDeleteImage(imageId: number) {
+  if (!confirm('Delete this image?')) return
+  try {
+    await deleteFile(imageId)
+    delete imageUrls.value[imageId]
+    await refreshImages()
+  } catch (e: any) {
+    alert(e.data?.message || e.message || 'Failed to delete image')
+  }
+}
 
 // Add price
 const newPrice = reactive({ price_type: '', amount: '', currency: '' })

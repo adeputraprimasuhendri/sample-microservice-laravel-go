@@ -4,7 +4,6 @@ services:
   # ──────────────────────────────────────────────
   kong:
     image: kong/kong-gateway:3.9
-    container_name: kong-gateway
     environment:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
@@ -12,25 +11,16 @@ services:
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
       KONG_ADMIN_GUI_URL: http://localhost:8002
       KONG_LOG_LEVEL: info
-    volumes:
-      - ./kong/kong.yml:/etc/kong/kong.yml:ro
+    configs:
+      - source: kong-config
+        target: /etc/kong/kong.yml
     ports:
       - "8000:8000"   # Proxy (public traffic)
       - "8443:8443"   # Proxy SSL
       - "8001:8001"   # Admin API
       - "8002:8002"   # Kong Manager GUI
-    depends_on:
-      auth:
-        condition: service_started
-      catalog:
-        condition: service_started
-      merchant:
-        condition: service_started
-      webadmin:
-        condition: service_started
     networks:
       - microservices
-    restart: unless-stopped
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 30s
@@ -42,7 +32,6 @@ services:
   # ──────────────────────────────────────────────
   postgres:
     image: postgres:17-alpine
-    container_name: postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -51,18 +40,20 @@ services:
       - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    configs:
+      - source: postgres-init
+        target: /docker-entrypoint-initdb.d/init-databases.sql
     networks:
       - microservices
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
-    container_name: redis
     ports:
       - "6380:6379"
     volumes:
@@ -75,14 +66,28 @@ services:
       timeout: 5s
       retries: 5
 
+  rustfs:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9100:9000"   # S3 API
+      - "9101:9001"   # Web Console
+    volumes:
+      - rustfs_data:/data
+    networks:
+      - microservices
+    command: /data
+
   # ──────────────────────────────────────────────
   # Services
   # ──────────────────────────────────────────────
   auth:
-    build:
-      context: ./services/auth
-      dockerfile: ../../docker/go-service.Dockerfile
-    container_name: auth-service
+    image: local/auth:latest
     environment:
       APP_NAME: auth
       APP_URL: http://auth:8000
@@ -92,20 +97,11 @@ services:
       REDIS_URL: redis://${REDIS_HOST}:${REDIS_PORT}
       JWT_SECRET: your-webadmin-secret-change-me-in-production
       JWT_TTL: "60"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     networks:
       - microservices
-    restart: unless-stopped
 
   catalog:
-    build:
-      context: ./services/catalog
-      dockerfile: ../../docker/go-service.Dockerfile
-    container_name: catalog-service
+    image: local/catalog:latest
     environment:
       APP_NAME: catalog
       APP_URL: http://catalog:8000
@@ -113,20 +109,11 @@ services:
       SERVER_PORT: "8000"
       DATABASE_URL: postgres://${CATALOG_DB_USERNAME}:${CATALOG_DB_PASSWORD}@postgres:5432/${CATALOG_DB_DATABASE}
       REDIS_URL: redis://${REDIS_HOST}:${REDIS_PORT}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     networks:
       - microservices
-    restart: unless-stopped
 
   merchant:
-    build:
-      context: ./services/merchant
-      dockerfile: ../../docker/go-service.Dockerfile
-    container_name: merchant-service
+    image: local/merchant:latest
     environment:
       APP_NAME: merchant
       APP_URL: http://merchant:8000
@@ -134,20 +121,27 @@ services:
       SERVER_PORT: "8000"
       DATABASE_URL: postgres://${MERCHANT_DB_USERNAME}:${MERCHANT_DB_PASSWORD}@postgres:5432/${MERCHANT_DB_DATABASE}
       REDIS_URL: redis://${REDIS_HOST}:${REDIS_PORT}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     networks:
       - microservices
-    restart: unless-stopped
+
+  media:
+    image: local/media:latest
+    environment:
+      APP_NAME: media
+      APP_URL: http://media:8000
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      DATABASE_URL: postgres://${MEDIA_DB_USERNAME}:${MEDIA_DB_PASSWORD}@postgres:5432/${MEDIA_DB_DATABASE}
+      REDIS_URL: redis://${REDIS_HOST}:${REDIS_PORT}
+      RUSTFS_ENDPOINT: http://rustfs:9000
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_BUCKET: media
+    networks:
+      - microservices
 
   webadmin:
-    build:
-      context: ./services/webadmin
-      dockerfile: ../../docker/webadmin.Dockerfile
-    container_name: webadmin-service
+    image: local/webadmin:latest
     environment:
       # Server-side (SSR) base URL — resolves inside Docker network
       NUXT_API_BASE_URL: http://kong:8000/api
@@ -155,12 +149,20 @@ services:
       NUXT_PUBLIC_API_BASE_URL: http://127.0.0.1:8000/api
     networks:
       - microservices
-    restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
+  rustfs_data:
+
+configs:
+  kong-config:
+    name: kong_config_v${KONG_CONFIG_VERSION:-6}
+    file: ./kong/kong.yml
+  postgres-init:
+    name: postgres_init_v${POSTGRES_INIT_VERSION:-2}
+    file: ./docker/postgres/init-databases.sql
 
 networks:
   microservices:
-    driver: bridge
+    driver: overlay

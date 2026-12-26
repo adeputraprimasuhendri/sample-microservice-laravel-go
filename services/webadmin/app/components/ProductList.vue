@@ -37,23 +37,26 @@
       <p v-else-if="error" class="mt-8 text-sm text-red-600">Failed to load products.</p>
 
       <!-- Product Grid -->
-      <div v-else-if="result && result.data.length" class="mt-6 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-4 xl:gap-x-8">
-        <div v-for="product in result.data" :key="product.id" class="group relative">
-          <div class="aspect-square w-full rounded-md bg-gray-100 flex items-center justify-center group-hover:opacity-75 lg:aspect-auto lg:h-80">
-            <span class="text-4xl font-bold text-gray-300 uppercase">{{ product.name.charAt(0) }}</span>
+      <div v-else-if="result && result.data.length" class="mt-8 grid grid-cols-1 gap-y-4 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-10 lg:grid-cols-3 lg:gap-x-8">
+        <NuxtLink v-for="product in result.data" :key="product.id" :to="`/p/${product.id}`" class="group relative flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white">
+          <!-- Image -->
+          <div class="flex aspect-square w-full items-center justify-center bg-gray-100 transition-opacity group-hover:opacity-75">
+            <img v-if="productImages[product.id]" :src="productImages[product.id]" :alt="product.name" loading="lazy" class="size-full object-cover">
+            <span v-else class="text-6xl font-bold text-gray-300 uppercase">{{ product.name.charAt(0) }}</span>
           </div>
-          <div class="mt-4 flex justify-between">
-            <div>
-              <h3 class="text-sm text-gray-700">
-                <span>{{ product.name }}</span>
-              </h3>
-              <p v-if="product.category" class="mt-1 text-sm text-gray-500">{{ product.category.name }}</p>
-            </div>
-            <div v-if="product.prices && product.prices.length" class="text-sm font-medium text-gray-900">
-              {{ product.prices[0].currency }} {{ product.prices[0].amount }}
+
+          <!-- Details -->
+          <div class="flex flex-1 flex-col space-y-2 p-4">
+            <h3 class="text-sm font-medium text-gray-900">{{ product.name }}</h3>
+            <p v-if="product.description" class="line-clamp-2 text-sm text-gray-500">{{ product.description }}</p>
+            <div class="flex flex-1 flex-col justify-end">
+              <p v-if="product.category" class="text-sm text-gray-500 italic">{{ product.category.name }}</p>
+              <p v-if="product.prices && product.prices.length" class="text-base font-medium text-gray-900">
+                {{ formatPrice(product.prices[0].amount, product.prices[0].currency) }}
+              </p>
             </div>
           </div>
-        </div>
+        </NuxtLink>
       </div>
 
       <!-- Empty State -->
@@ -79,8 +82,11 @@
 <script setup lang="ts">
 import type { PublicProductParams } from '~/composables/usePublicCatalog'
 import type { TreeNode } from '~/composables/useCategories'
+import type { MediaFile } from '~/composables/useMedia'
 
 const { getProducts, getCategoryTree } = usePublicCatalog()
+const { getPublicContentUrl } = useMedia()
+const { media } = useApiBase()
 const { data: categories } = await getCategoryTree()
 
 const filters = reactive<PublicProductParams>({
@@ -95,6 +101,40 @@ watch([() => filters.q, () => filters.category_id, () => filters.sort], () => {
 })
 
 const { data: result, error, status } = await getProducts(filters)
+
+const productImages = ref<Record<number, string>>({})
+
+async function loadProductImages() {
+  if (!result.value?.data.length) return
+  for (const product of result.value.data) {
+    if (productImages.value[product.id]) continue
+    try {
+      const res = await $fetch<{ data: MediaFile[] }>(`${media}/public/files`, {
+        params: { entity_type: 'product', entity_id: product.id, sort: 'sort_order' },
+      })
+      if (res.data.length) {
+        productImages.value[product.id] = getPublicContentUrl(res.data[0].id)
+      }
+    } catch { /* skip */ }
+  }
+}
+
+watch(result, () => loadProductImages(), { immediate: true })
+
+// 32 + USD -> "$32", 32.5 + USD -> "$32.50"
+function formatPrice(amount: number | string, currency: string): string {
+  const value = Number(amount)
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+    }).format(value)
+  } catch {
+    return `${currency} ${amount}`
+  }
+}
 
 interface FlatCategory {
   id: number

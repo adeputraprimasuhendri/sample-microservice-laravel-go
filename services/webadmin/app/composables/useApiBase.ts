@@ -10,5 +10,6 @@ export function useApiBase() {
     catalog: `${baseUrl}/catalog`,
     merchant: `${baseUrl}/merchant`,
     auth: `${baseUrl}/auth`,
+    media: `${baseUrl}/media`,
   }
 }

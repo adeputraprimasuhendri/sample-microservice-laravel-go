@@ -99,6 +99,36 @@ services:
         protocols:
           - http
 
+  # Media Service — file upload/management (JWT protected)
+  - name: media-service
+    url: http://media:8000/api
+    routes:
+      - name: media-api
+        paths:
+          - /api/media
+        strip_path: true
+        protocols:
+          - http
+          - https
+      - name: media-health
+        paths:
+          - /media/up
+        strip_path: false
+        protocols:
+          - http
+
+  # Media Service — public read-only routes (no JWT)
+  - name: media-public-service
+    url: http://media:8000/api/public
+    routes:
+      - name: media-public-api
+        paths:
+          - /api/media/public
+        strip_path: true
+        protocols:
+          - http
+          - https
+
   # Web Admin (Nuxt frontend) — no JWT, serves static/SSR
   - name: webadmin-service
     url: http://webadmin:3000
@@ -131,6 +161,17 @@ plugins:
   # Merchant API
   - name: jwt
     route: merchant-api
+    config:
+      claims_to_verify:
+        - exp
+      header_names:
+        - Authorization
+      key_claim_name: iss
+      run_on_preflight: false
+
+  # Media API
+  - name: jwt
+    route: media-api
     config:
       claims_to_verify:
         - exp
@@ -185,4 +226,11 @@ plugins:
   - name: request-size-limiting
     config:
       allowed_payload_size: 10
+      size_unit: megabytes
+
+  # Allow larger uploads for media service
+  - name: request-size-limiting
+    route: media-api
+    config:
+      allowed_payload_size: 50
       size_unit: megabytes

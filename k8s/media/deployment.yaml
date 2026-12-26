@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: media
+spec:
+  replicas: 2
+  minReadySeconds: 10
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # start-first
+  selector:
+    matchLabels: {app: media}
+  template:
+    metadata:
+      labels: {app: media}
+    spec:
+      enableServiceLinks: false   # stops injected KONG_PORT / REDIS_PORT variables
+      containers:
+        - name: media
+          image: local/media
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: APP_NAME, value: "media"}
+            - {name: APP_URL, value: "http://media:8000"}
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_PORT, value: "8000"}
+            - {name: MEDIA_DB_USERNAME, valueFrom: {secretKeyRef: {name: media-secrets, key: MEDIA_DB_USERNAME}}}
+            - {name: MEDIA_DB_PASSWORD, valueFrom: {secretKeyRef: {name: media-secrets, key: MEDIA_DB_PASSWORD}}}
+            - {name: MEDIA_DB_DATABASE, valueFrom: {secretKeyRef: {name: media-secrets, key: MEDIA_DB_DATABASE}}}
+            - {name: DATABASE_URL, value: "postgres://$(MEDIA_DB_USERNAME):$(MEDIA_DB_PASSWORD)@postgres:5432/$(MEDIA_DB_DATABASE)"}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+            - {name: RUSTFS_ENDPOINT, valueFrom: {secretKeyRef: {name: media-secrets, key: RUSTFS_ENDPOINT}}}
+            - {name: RUSTFS_ACCESS_KEY, valueFrom: {secretKeyRef: {name: media-secrets, key: RUSTFS_ACCESS_KEY}}}
+            - {name: RUSTFS_SECRET_KEY, valueFrom: {secretKeyRef: {name: media-secrets, key: RUSTFS_SECRET_KEY}}}
+            - {name: RUSTFS_BUCKET, value: "media"}
+          ports:
+            - {containerPort: 8000}
+          readinessProbe:
+            tcpSocket: {port: 8000}

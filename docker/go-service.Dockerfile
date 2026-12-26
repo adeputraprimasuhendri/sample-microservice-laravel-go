@@ -16,4 +16,4 @@ COPY --from=builder /server /server
 
 EXPOSE 8000
 
-CMD sh -c 'until /server migrate --force; do echo "Migration failed, retrying in 3s..."; sleep 3; done && /server serve'
+CMD ["/server", "serve"]

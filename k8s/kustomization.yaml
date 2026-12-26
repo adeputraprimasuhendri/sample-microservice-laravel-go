@@ -8,4 +8,5 @@ resources:
   - auth
   - catalog
   - merchant
+  - media
   - webadmin

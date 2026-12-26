@@ -90,6 +90,21 @@ services:
       retries: 5
     deploy: *stateful-deploy
 
+  rustfs:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - rustfs_data:/data
+    networks:
+      - microservices
+    command: /data
+    deploy: *stateful-deploy
+
   # ──────────────────────────────────────────────
   # Services
   # ──────────────────────────────────────────────
@@ -143,6 +158,26 @@ services:
       - microservices
     deploy: *app-deploy
 
+  media:
+    image: ${REGISTRY:-local}/media:${TAG:-latest}
+    build:
+      context: ./services/media
+      dockerfile: ../../docker/go-service.Dockerfile
+    environment:
+      APP_NAME: media
+      APP_URL: http://media:8000
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8000"
+      DATABASE_URL: postgres://${MEDIA_DB_USERNAME}:${MEDIA_DB_PASSWORD}@postgres:5432/${MEDIA_DB_DATABASE}
+      REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
+      RUSTFS_ENDPOINT: http://rustfs:9000
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_BUCKET: media
+    networks:
+      - microservices
+    deploy: *app-deploy
+
   webadmin:
     image: ${REGISTRY:-local}/webadmin:${TAG:-latest}
     build:
@@ -169,6 +204,7 @@ configs:
 volumes:
   postgres_data:
   redis_data:
+  rustfs_data:
 
 networks:
   microservices:

@@ -15,3 +15,8 @@ GRANT ALL PRIVILEGES ON DATABASE catalog TO catalog_user;
 CREATE USER merchant_user WITH PASSWORD 'merchant_secret';
 CREATE DATABASE merchant OWNER merchant_user;
 GRANT ALL PRIVILEGES ON DATABASE merchant TO merchant_user;
+
+-- Media service
+CREATE USER media_user WITH PASSWORD 'media_secret';
+CREATE DATABASE media OWNER media_user;
+GRANT ALL PRIVILEGES ON DATABASE media TO media_user;
